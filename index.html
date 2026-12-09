@@ -37,6 +37,10 @@ button,input,select{font:inherit;font-size:16px}
 .c.sel{fill:var(--sel);stroke:#fff}
 .c.ans{fill:var(--ans);stroke:#fff;stroke-width:1.2}
 .host-setup .c:hover{fill:#d9c7ff}
+.cl{font-family:Nunito,sans-serif;font-weight:800;fill:#5b4520;text-anchor:middle;dominant-baseline:middle;paint-order:stroke;stroke:rgba(255,248,225,.85);stroke-linejoin:round;pointer-events:none}
+.c.ans+.cl,.cl.hot{fill:#1b2433}
+.tip{position:absolute;z-index:2;pointer-events:none;background:#1b2433;color:#fff;font-weight:800;font-size:14px;border-radius:10px;padding:4px 10px;white-space:nowrap;transform:translate(-50%,-140%)}
+.tip[hidden]{display:none}
 .pinl text{font:700 12px Nunito,sans-serif;fill:#fff;paint-order:stroke;stroke:#1b2433;stroke-width:3px}
 .hintbar{position:absolute;left:12px;right:12px;top:12px;display:flex;gap:8px;flex-wrap:wrap;pointer-events:none}
 .hint{background:#fff;color:#1b2433;border-radius:14px;padding:8px 14px;box-shadow:0 6px 18px rgba(0,0,0,.18);font-weight:700;animation:pop .4s ease}
@@ -105,6 +109,7 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid 
   <div class="hintbar" id="hintbar"></div>
   <div class="tools"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button><button id="zres" aria-label="Reset map" style="font-size:16px">⟲</button></div>
   <div class="toast" id="toast"></div>
+  <div class="tip" id="tip" hidden></div>
  </div>
  <aside class="panel" id="panel"><h2>Getting the map ready…</h2><p class="muted">One moment.</p></aside>
 </main>
@@ -141,7 +146,7 @@ const LANGS=[
 ['Quechua','PER BOL ECU'],['Guarani','PRY'],['Haitian Creole','HTI'],['Greenlandic','GRL'],['Maori','NZL'],['Samoan','WSM ASM'],['Tok Pisin','PNG'],['Fijian','FJI']
 ].map(([n,c])=>({n,c:c.split(' ')}));
 
-let world=null,feats=[],byId={},path,proj,zoom,zl,gC,gA,gP,svg;
+let world=null,feats=[],byId={},path,proj,zoom,zl,gC,gL,gA,gP,svg,labels=[];
 let net=null,uid=null,isHost=false,ready=false,room=null,broker=0,online=false,gotState=false;
 let game=null,pins={},answer=null,draft=null,setupMode=true;
 let phaseKey='',phaseLocal=Date.now(),myRound=null;
@@ -166,14 +171,24 @@ function fitMap(){
  svg.attr('viewBox',`0 0 ${w} ${h}`);
  zoom.translateExtent([[-w,-h],[2*w,2*h]]);
  gC.selectAll('path').data(feats,d=>d.properties.id).join('path').attr('class','c').attr('d',path);
+ labels=feats.filter(f=>f.geometry).map(f=>{const m=mainPart(f);return {f,c:path.centroid(m),a:path.area(m)}}).filter(d=>isFinite(d.c[0])&&d.a>0);
+ gL.selectAll('text').data(labels,d=>d.f.properties.id).join('text').attr('class','cl').attr('x',d=>d.c[0]).attr('y',d=>d.c[1]).text(d=>d.f.properties.n);
  svg.call(zoom.transform,d3.zoomIdentity);
  paint();
 }
+function mainPart(f){const g=f.geometry;if(!g||g.type!=='MultiPolygon')return f;let best=null,ba=-1;for(const c of g.coordinates){const p={type:'Polygon',coordinates:c},a=d3.geoArea(p);if(a>ba){ba=a;best=p}}return best}
+function updLabels(){
+ if(!gL)return;const k=d3.zoomTransform(svg.node()).k,r=curRegion(),fs=11/k;
+ gL.attr('font-size',fs).attr('stroke-width',3/k);
+ gL.selectAll('text').attr('display',d=>{const w=d.f.properties.n.length*6.2,s=Math.sqrt(d.a)*k;return inRegion(d.f,r)&&s>Math.max(26,w*0.75)?null:'none'});
+}
+function countryAt(ll){const f=feats.find(f=>d3.geoContains(f,ll));return f?f.properties.n:null}
 function inRegion(f,r){const c=REGIONS[r]?.c;return !c||c.includes(f.properties.c)}
 function paint(){
  if(!gC)return;const r=curRegion();
  const showAns=new Set(isHost&&setupMode&&draft?draft.countries:(isHost&&answer?answer.countries:(game?.answer?.countries||[])));
  const selMode=isHost&&setupMode;
+ updLabels();
  gC.selectAll('path').attr('class',d=>'c'+(inRegion(d,r)?'':' out')+(showAns.has(d.properties.id)?(selMode?' sel':' ans'):''));
  drawPins();
 }
@@ -214,6 +229,7 @@ function onMapClick(ev){
  if(!nick){$('#join').hidden=false;return}
  pins[uid]={...(pins[uid]||{}),nick,round:game.round,lat:+ll[1].toFixed(4),lng:+ll[0].toFixed(4),t:Date.now()};
  savePin(pins[uid]);drawPins();render();
+ const cn=countryAt(ll);toast(cn?'Pin dropped in '+cn:'Pin dropped in the sea');
 }
 
 // ---------- scoring ----------
@@ -421,9 +437,13 @@ function createGame(){
 }
 function parseHash(){const m=/^#(host|play)-([a-z0-9]{4,16})\.(\d)$/.exec(location.hash);return m?{host:m[1]==='host',room:m[2],b:Math.min(+m[3],BROKERS.length-1)}:null}
 async function boot(){
- svg=d3.select('#map');zl=svg.append('g');gC=zl.append('g');gA=zl.append('g');gP=zl.append('g');
- zoom=d3.zoom().scaleExtent([1,40]).on('zoom',e=>{zl.attr('transform',e.transform);drawPins()});
+ svg=d3.select('#map');zl=svg.append('g');gC=zl.append('g');gL=zl.append('g');gA=zl.append('g');gP=zl.append('g');
+ zoom=d3.zoom().scaleExtent([1,40]).on('zoom',e=>{zl.attr('transform',e.transform);drawPins();updLabels()});
  svg.call(zoom).on('dblclick.zoom',null).on('click',onMapClick);
+ const tip=$('#tip');
+ svg.on('pointermove',ev=>{const d=ev.target&&ev.target.__data__;if(ev.pointerType!=='mouse'||!d||!d.properties||ev.target.parentNode!==gC.node()){tip.hidden=true;return}
+  const r=$('#mapwrap').getBoundingClientRect();tip.textContent=d.properties.n;tip.style.left=(ev.clientX-r.left)+'px';tip.style.top=(ev.clientY-r.top)+'px';tip.hidden=false});
+ svg.on('pointerleave',()=>tip.hidden=true);
  $('#zin').onclick=()=>svg.transition().duration(250).call(zoom.scaleBy,1.8);
  $('#zout').onclick=()=>svg.transition().duration(250).call(zoom.scaleBy,1/1.8);
  $('#zres').onclick=()=>svg.transition().duration(250).call(zoom.transform,d3.zoomIdentity);
