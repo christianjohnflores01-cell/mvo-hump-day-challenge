@@ -27,8 +27,10 @@ button,input,select{font:inherit;font-size:16px}
 .top svg{width:52px;height:40px;flex:none}
 .top h1{font-size:clamp(18px,3.2vw,26px);font-weight:700}
 .top .sub{font-size:13px;font-weight:600;opacity:.8}
-.pill{margin-left:auto;display:flex;align-items:center;gap:8px;background:#2a1f05;color:#ffe9a8;border-radius:999px;padding:6px 14px;font-family:Fredoka;font-weight:600;white-space:nowrap}
+.pill>*{flex:none}
+.pill{margin-left:auto;flex:none;display:flex;align-items:center;gap:8px;background:#2a1f05;color:#ffe9a8;border-radius:999px;padding:6px 14px;font-family:Fredoka;font-weight:600;white-space:nowrap}
 .pill b{font-size:22px;color:#fff;min-width:1.5ch;text-align:right}
+.pill b:empty{display:none}
 .stage{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 370px;min-height:0}
 .mapwrap{position:relative;background:var(--sea);min-height:0;overflow:hidden}
 #map{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
@@ -38,7 +40,6 @@ button,input,select{font:inherit;font-size:16px}
 .c.ans{fill:var(--ans);stroke:#fff;stroke-width:1.2}
 .host-setup .c:hover{fill:#d9c7ff}
 .cl{font-family:Nunito,sans-serif;font-weight:800;fill:#5b4520;text-anchor:middle;dominant-baseline:middle;paint-order:stroke;stroke:rgba(255,248,225,.85);stroke-linejoin:round;pointer-events:none}
-.c.ans+.cl,.cl.hot{fill:#1b2433}
 .tip{position:absolute;z-index:2;pointer-events:none;background:#1b2433;color:#fff;font-weight:800;font-size:14px;border-radius:10px;padding:4px 10px;white-space:nowrap;transform:translate(-50%,-140%)}
 .tip[hidden]{display:none}
 .pinl text{font:700 12px Nunito,sans-serif;fill:#fff;paint-order:stroke;stroke:#1b2433;stroke-width:3px}
@@ -77,7 +78,7 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid 
 .lb td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .lb tr.me td{font-weight:800;background:light-dark(#fff0f5,#3a1a2a)}
 .medal{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--line);font-weight:800;font-size:13px}
-.lb tr:nth-child(1) .medal{background:#ffc83d;color:#2a1f05}.lb tr:nth-child(2) .medal{background:#cfd6e0;color:#1b2433}.lb tr:nth-child(3) .medal{background:#e7a46b;color:#2a1f05}
+.lb .r1 .medal{background:#ffc83d;color:#2a1f05}.lb .r2 .medal{background:#cfd6e0;color:#1b2433}.lb .r3 .medal{background:#e7a46b;color:#2a1f05}
 .hcard{display:flex;gap:10px;align-items:center;padding:10px 12px;border-radius:12px;border:2px dashed var(--line);margin-top:8px;font-weight:700}
 .hcard.on{border-style:solid;border-color:var(--sel)}
 .overlay{position:fixed;inset:0;background:rgba(15,23,36,.6);display:grid;place-items:center;padding:16px;z-index:5}
@@ -118,327 +119,414 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid 
   <h2>Join the game</h2>
   <p class="muted">Pick a nickname so everyone knows whose pin is whose.</p>
   <label class="l" for="nick">Nickname</label>
-  <input type="text" id="nick" maxlength="20" autocomplete="nickname" required placeholder="e.g. Captain Camel">
+  <input type="text" id="nick" maxlength="20" autocomplete="off" required placeholder="e.g. Captain Camel">
   <div class="row"><button class="btn full" type="submit">Let's go</button></div>
-  <p class="note">Your nickname and pin are visible to everyone in this game.</p>
+  <p class="note">Only people with this game's link can see your nickname and pin. Nicknames are cleared for every new game.</p>
  </form>
 </div>
 <script src="d3.min.js"></script>
 <script src="topojson-client.min.js"></script>
 <script src="mqtt.min.js"></script>
+<script src="nacl-fast.min.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const REGIONS={world:{label:'Whole world',c:null},europe:{label:'Europe',c:['Europe']},asia:{label:'Asia',c:['Asia']},africa:{label:'Africa',c:['Africa']},americas:{label:'Americas',c:['North America','South America']},oceania:{label:'Oceania',c:['Oceania']}};
-// Language presets: name, countries (ISO3) where it's widely spoken. Game master can edit before a game.
+// box = the lon/lat window each regional challenge opens on. rot turns the globe so no region is split at the map edge.
+const REGIONS={
+ world:{label:'Whole world',c:null},
+ europe:{label:'Europe',c:['Europe'],rot:-10,box:[-25,34,45,71.5]},
+ asia:{label:'Asia',c:['Asia'],rot:-90,box:[26,-11,146,55]},
+ africa:{label:'Africa',c:['Africa'],rot:-20,box:[-19,-36,52,38]},
+ americas:{label:'Americas',c:['North America','South America'],rot:90,box:[-168,-56,-34,72]},
+ oceania:{label:'Oceania',c:['Oceania'],rot:-160,box:[112,-48,190,16]}};
+// Presets: [language, countries]. A country is listed when the language is official and commonly used there,
+// or is spoken by at least about 10% of people or 5 million people. The game master can edit the list before a game.
 const LANGS=[
-['English','USA GBR CAN AUS NZL IRL JAM BHS BRB TTO BLZ GUY'],['Spanish','ESP MEX COL ARG PER VEN CHL ECU GTM CUB BOL DOM HND PRY SLV NIC CRI PAN URY PRI GNQ'],
-['Portuguese','PRT BRA AGO MOZ GNB CPV STP TLS'],['French','FRA BEL CHE LUX MCO HTI SEN CIV MLI BFA NER GIN BEN TGO CMR GAB COG COD CAF TCD MDG DJI'],
-['German','DEU AUT CHE LIE LUX'],['Italian','ITA SMR VAT CHE'],['Dutch','NLD BEL SUR ABW CUW'],['Russian','RUS BLR KAZ KGZ'],['Ukrainian','UKR'],['Polish','POL'],
-['Arabic','SAU EGY ARE IRQ SYR JOR LBN KWT QAT BHR OMN YEM LBY TUN DZA MAR SDN MRT PSX'],['Hebrew','ISR'],['Turkish','TUR CYN'],['Persian (Farsi)','IRN AFG TJK'],
-['Hindi','IND'],['Bengali','BGD'],['Urdu','PAK'],['Tamil','LKA SGP'],['Mandarin Chinese','CHN TWN SGP'],['Cantonese','HKG MAC'],['Japanese','JPN'],['Korean','KOR PRK'],
+['English','USA GBR CAN AUS NZL IRL PHL SGP IND PAK ZAF NGA GHA KEN UGA ZWE ZMB BWA NAM MWI SLE LBR GMB MLT JAM BHS BRB TTO BLZ GUY ATG DMA GRD KNA LCA VCT FJI PNG'],
+['Spanish','ESP MEX COL ARG PER VEN CHL ECU GTM CUB BOL DOM HND PRY SLV NIC CRI PAN URY PRI GNQ USA'],
+['Portuguese','PRT BRA AGO MOZ GNB CPV STP TLS'],
+['French','FRA BEL CHE LUX MCO CAN HTI SEN CIV MLI BFA NER GIN BEN TGO CMR GAB COG COD CAF TCD MDG DJI COM MUS SYC MAR DZA TUN LBN NCL PYF'],
+['German','DEU AUT CHE LIE LUX BEL'],['Italian','ITA SMR VAT CHE'],['Dutch','NLD BEL SUR ABW CUW SXM'],['Russian','RUS BLR KAZ KGZ TJK UZB UKR MDA LVA EST'],['Ukrainian','UKR'],['Polish','POL'],
+['Arabic','SAU EGY ARE IRQ SYR JOR LBN KWT QAT BHR OMN YEM LBY TUN DZA MAR SDN MRT PSX TCD DJI COM SOM ERI SAH ISR'],['Hebrew','ISR'],['Turkish','TUR CYN CYP'],['Persian (Farsi)','IRN AFG TJK'],
+['Hindi','IND FJI'],['Bengali','BGD IND'],['Urdu','PAK IND'],['Tamil','IND LKA SGP'],['Mandarin Chinese','CHN TWN SGP MYS'],['Cantonese','HKG MAC CHN'],['Japanese','JPN'],['Korean','KOR PRK'],
 ['Vietnamese','VNM'],['Thai','THA'],['Indonesian','IDN'],['Malay','MYS BRN SGP'],['Tagalog (Filipino)','PHL'],['Cebuano','PHL'],['Khmer','KHM'],['Lao','LAO'],['Burmese','MMR'],
-['Nepali','NPL BTN'],['Sinhala','LKA'],['Mongolian','MNG'],['Kazakh','KAZ'],['Uzbek','UZB'],['Georgian','GEO'],['Armenian','ARM'],
-['Swahili','TZA KEN UGA'],['Amharic','ETH'],['Somali','SOM SOL DJI'],['Yoruba','NGA BEN'],['Hausa','NGA NER'],['Zulu','ZAF'],['Afrikaans','ZAF NAM'],['Malagasy','MDG'],['Kinyarwanda','RWA'],
-['Greek','GRC CYP'],['Swedish','SWE ALD'],['Norwegian','NOR'],['Danish','DNK'],['Finnish','FIN'],['Icelandic','ISL'],['Hungarian','HUN'],['Czech','CZE'],['Romanian','ROU MDA'],
-['Serbian','SRB BIH MNE'],['Croatian','HRV BIH'],['Albanian','ALB KOS'],['Catalan','ESP AND'],['Basque','ESP FRA'],['Welsh','GBR'],['Irish (Gaelic)','IRL'],['Luxembourgish','LUX'],
-['Quechua','PER BOL ECU'],['Guarani','PRY'],['Haitian Creole','HTI'],['Greenlandic','GRL'],['Maori','NZL'],['Samoan','WSM ASM'],['Tok Pisin','PNG'],['Fijian','FJI']
+['Nepali','NPL BTN'],['Sinhala','LKA'],['Mongolian','MNG'],['Kazakh','KAZ'],['Uzbek','UZB AFG KGZ TJK'],['Georgian','GEO'],['Armenian','ARM'],
+['Swahili','TZA KEN UGA COD RWA'],['Amharic','ETH'],['Somali','SOM SOL DJI ETH'],['Yoruba','NGA BEN'],['Hausa','NGA NER'],['Zulu','ZAF'],['Afrikaans','ZAF NAM'],['Malagasy','MDG'],['Kinyarwanda','RWA'],
+['Greek','GRC CYP'],['Swedish','SWE ALD FIN'],['Norwegian','NOR'],['Danish','DNK FRO'],['Finnish','FIN'],['Icelandic','ISL'],['Hungarian','HUN'],['Czech','CZE'],['Romanian','ROU MDA'],
+['Serbian','SRB BIH MNE KOS'],['Croatian','HRV BIH'],['Albanian','ALB KOS MKD'],['Catalan','ESP AND'],['Basque','ESP FRA'],['Welsh','GBR'],['Irish (Gaelic)','IRL'],['Luxembourgish','LUX'],
+['Quechua','PER BOL ECU'],['Guarani','PRY BOL'],['Haitian Creole','HTI'],['Greenlandic','GRL'],['Maori','NZL'],['Samoan','WSM ASM'],['Tok Pisin','PNG'],['Fijian','FJI']
 ].map(([n,c])=>({n,c:c.split(' ')}));
 
+const REVEAL_SECS=10;
 let world=null,feats=[],byId={},path,proj,zoom,zl,gC,gL,gA,gP,svg,labels=[];
-let net=null,uid=null,isHost=false,ready=false,room=null,broker=0,online=false,gotState=false;
-let game=null,pins={},answer=null,draft=null,setupMode=true;
-let phaseKey='',phaseLocal=Date.now(),myRound=null;
-const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
-let nick=store.get('mvo-nick')||'';
+let ready=false,net=null,online=false,slow=false,gotState=false,badLink='';
+let code=null,broker=0,isHost=false;       // code = the room, taken from the link
+let game=null;                             // latest state signed by the game master
+let entries={};                            // players: id -> {nick,round,lat,lng}
+let H=null,answer=null,draft=null,setupMode=true,editing=false; // game master only
+let me=null;                               // player only: {code,round,seed,nick,lat,lng}
+let clockOff=0;                            // this device's clock minus the game master's
+
+const box=s=>({get:k=>{try{return JSON.parse(s().getItem(k))}catch(e){return null}},set:(k,v)=>{try{s().setItem(k,JSON.stringify(v))}catch(e){}},del:k=>{try{s().removeItem(k)}catch(e){}}});
+const local=box(()=>localStorage),tab=box(()=>sessionStorage);
+local.del('mvo-nick');local.del('mvo-pid'); // older versions remembered nicknames
 
 function toast(t,ms=2200){$('#toast').textContent=t;clearTimeout(toast.h);toast.h=setTimeout(()=>$('#toast').textContent='',ms)}
 
+// ---------- keys, signing and encryption ----------
+// The game master's page holds a secret. The room code is a fingerprint of the matching public key, so players can
+// check that every game update really came from the game master, and the player link cannot be turned into a host link.
+const te=new TextEncoder(),td=new TextDecoder();
+const A32='0123456789abcdefghjkmnpqrstvwxyz';
+const hash=s=>nacl.hash(typeof s==='string'?te.encode(s):s);
+function b32(bytes,n){let o='',v=0,k=0;for(const x of bytes){v=(v<<8|x)&0xffff;k+=8;while(k>=5){o+=A32[v>>(k-5)&31];k-=5}}if(k)o+=A32[v<<(5-k)&31];return n?o.slice(0,n):o}
+const b64=u=>{let s='';for(const x of u)s+=String.fromCharCode(x);return btoa(s)};
+const un64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const keysFrom=(label,secret)=>nacl.sign.keyPair.fromSeed(hash(label+secret).slice(0,32));
+const idOf=pub=>b32(hash(pub),16);
+const newSecret=()=>b32(nacl.randomBytes(16));
+const codeOf=secret=>idOf(keysFrom('host:',secret).publicKey);
+function seal(obj,key){const n=nacl.randomBytes(24),c=nacl.secretbox(te.encode(JSON.stringify(obj)),n,key),o=new Uint8Array(24+c.length);o.set(n);o.set(c,24);return b64(o)}
+function unseal(str,key){try{const u=un64(str),m=nacl.secretbox.open(u.slice(24),u.slice(0,24),key);return m?JSON.parse(td.decode(m)):null}catch(e){return null}}
+function sign(slot,obj,keys){const b=JSON.stringify(obj);return {p:b64(keys.publicKey),s:b64(nacl.sign.detached(te.encode(slot+'\n'+b),keys.secretKey)),b}}
+function verify(slot,env,id){try{const pub=un64(env.p);return idOf(pub)===id&&nacl.sign.detached.verify(te.encode(slot+'\n'+env.b),un64(env.s),pub)?JSON.parse(env.b):null}catch(e){return null}}
 
 // ---------- map ----------
-function regionFeats(r){const c=REGIONS[r]?.c;return c?feats.filter(f=>c.includes(f.properties.c)):feats}
-function curRegion(){return (isHost&&setupMode&&draft)?draft.region:(game?.region||'world')}
+const inRegion=(f,r)=>{const c=REGIONS[r]?.c;return !c||c.includes(f.properties.c)};
+const idsIn=(ids,r)=>ids.filter(id=>byId[id]&&inRegion(byId[id],r));
+const curRegion=()=>(isHost&&setupMode&&draft)?draft.region:(REGIONS[game?.region]?game.region:'world');
+let fitted='';
 function fitMap(){
- const w=$('#mapwrap').clientWidth,h=$('#mapwrap').clientHeight;if(!w||!h)return;
- const r=curRegion();let fs=regionFeats(r);
- if(r==='europe')fs=fs.filter(f=>!['RUS'].includes(f.properties.id));
- if(r==='oceania')fs=fs.filter(f=>['AUS','NZL','PNG','FJI','SLB','VUT','NCL'].includes(f.properties.id));
- if(r==='americas')fs=fs.filter(f=>f.properties.id!=='GRL');
- proj=(r==='world'?d3.geoNaturalEarth1():d3.geoMercator());
- proj.fitExtent([[12,r==='world'?12:50],[w-12,h-12]],{type:'FeatureCollection',features:fs});
+ const w=$('#mapwrap').clientWidth,h=$('#mapwrap').clientHeight;if(!w||!h||!feats.length)return;
+ const r=curRegion(),R=REGIONS[r],key=[w,h,r].join();if(key===fitted){paint();return}fitted=key;
+ if(R.box){
+  const [x0,y0,x1,y1]=R.box,pts=[];for(let i=0;i<=8;i++){const x=x0+(x1-x0)*i/8;pts.push([x,y0],[x,y1])}
+  proj=d3.geoMercator().rotate([R.rot,0]).fitExtent([[12,12],[w-12,h-12]],{type:'MultiPoint',coordinates:pts});
+ }else proj=d3.geoNaturalEarth1().fitExtent([[12,12],[w-12,h-12]],{type:'FeatureCollection',features:feats});
  path=d3.geoPath(proj);
  svg.attr('viewBox',`0 0 ${w} ${h}`);
- zoom.translateExtent([[-w,-h],[2*w,2*h]]);
+ zoom.extent([[0,0],[w,h]]).translateExtent([[-w,-h],[2*w,2*h]]);
  gC.selectAll('path').data(feats,d=>d.properties.id).join('path').attr('class','c').attr('d',path);
- labels=feats.filter(f=>f.geometry).map(f=>{const m=mainPart(f);return {f,c:path.centroid(m),a:path.area(m)}}).filter(d=>isFinite(d.c[0])&&d.a>0);
+ labels=feats.map(f=>{const m=mainPart(f);return {f,c:path.centroid(m),a:path.area(m)}}).filter(d=>isFinite(d.c[0])&&d.a>0);
  gL.selectAll('text').data(labels,d=>d.f.properties.id).join('text').attr('class','cl').attr('x',d=>d.c[0]).attr('y',d=>d.c[1]).text(d=>d.f.properties.n);
  svg.call(zoom.transform,d3.zoomIdentity);
  paint();
 }
-function mainPart(f){const g=f.geometry;if(!g||g.type!=='MultiPolygon')return f;let best=null,ba=-1;for(const c of g.coordinates){const p={type:'Polygon',coordinates:c},a=d3.geoArea(p);if(a>ba){ba=a;best=p}}return best}
+function mainPart(f){const g=f.geometry;if(g.type!=='MultiPolygon')return f;let best=null,ba=-1;for(const c of g.coordinates){const p={type:'Polygon',coordinates:c},a=d3.geoArea(p);if(a>ba){ba=a;best=p}}return best}
 function updLabels(){
- if(!gL)return;const k=d3.zoomTransform(svg.node()).k,r=curRegion(),fs=11/k;
- gL.attr('font-size',fs).attr('stroke-width',3/k);
+ const k=d3.zoomTransform(svg.node()).k,r=curRegion();
+ gL.attr('font-size',11/k).attr('stroke-width',3/k);
  gL.selectAll('text').attr('display',d=>{const w=d.f.properties.n.length*6.2,s=Math.sqrt(d.a)*k;return inRegion(d.f,r)&&s>Math.max(26,w*0.75)?null:'none'});
 }
-function countryAt(ll){const f=feats.find(f=>d3.geoContains(f,ll));return f?f.properties.n:null}
-function inRegion(f,r){const c=REGIONS[r]?.c;return !c||c.includes(f.properties.c)}
+const countryAt=ll=>feats.find(f=>d3.geoContains(f,ll));
+const roster=()=>Object.values(entries).filter(p=>p.round===game?.round);
+const locked=()=>game?.status==='pins'||game?.status==='reveal';
 function paint(){
- if(!gC)return;const r=curRegion();
- const showAns=new Set(isHost&&setupMode&&draft?draft.countries:(isHost&&answer?answer.countries:(game?.answer?.countries||[])));
- const selMode=isHost&&setupMode;
+ if(!proj)return;const r=curRegion(),setting=isHost&&setupMode;
+ const show=new Set(setting?(draft?idsIn(draft.picked,r):[]):isHost&&answer?answer.countries:game?.answer?.countries||[]);
  updLabels();
- gC.selectAll('path').attr('class',d=>'c'+(inRegion(d,r)?'':' out')+(showAns.has(d.properties.id)?(selMode?' sel':' ans'):''));
+ gC.selectAll('path').attr('class',d=>'c'+(inRegion(d,r)?'':' out')+(show.has(d.properties.id)?(setting?' sel':' ans'):''));
  drawPins();
 }
+function pinList(){
+ if(isHost&&setupMode)return [];
+ if(locked())return (game.final||[]).filter(p=>p.lat!=null);
+ if(isHost)return Object.entries(entries).filter(([,p])=>p.lat!=null).map(([id,p])=>({id,...p}));
+ return me&&me.lat!=null&&me.round===game?.round?[{id:myId(),nick:me.nick,lat:me.lat,lng:me.lng}]:[];
+}
 function drawPins(){
- if(!gP)return;const k=d3.zoomTransform(svg.node()).k;
- const st=game?.status;let list=[];
- const all=Object.entries(pins).filter(([,p])=>p.lat!=null);
- if(isHost&&!setupMode)list=all;
- else if(st==='pins'||st==='reveal')list=all;
- else list=all.filter(([id])=>id===uid);
- if(isHost&&setupMode)list=[];
- const res=st==='reveal'&&!(isHost&&setupMode)?scores():null;
- gA.selectAll('*').remove();
- if(res)res.forEach(s=>{if(s.near&&s.km>0){const a=proj([s.lng,s.lat]),b=proj(s.near);gA.append('line').attr('x1',a[0]).attr('y1',a[1]).attr('x2',b[0]).attr('y2',b[1]).attr('stroke','#1b2433').attr('stroke-width',1.5/k).attr('stroke-dasharray',`${4/k} ${3/k}`)}});
- const sel=gP.selectAll('g.pinl').data(list,d=>d[0]);
- const en=sel.enter().append('g').attr('class','pinl');
- en.append('path');en.append('circle');en.append('text');
- sel.exit().remove();
- gP.selectAll('g.pinl').each(function([id,p]){
-  const [x,y]=proj([p.lng,p.lat]);const mine=id===uid,s=(mine?1.25:1)/k;
-  const g=d3.select(this).attr('transform',`translate(${x},${y}) scale(${s})`);
-  g.select('path').attr('d','M0 0c-3-7-10-11-10-18a10 10 0 0 1 20 0c0 7-7 11-10 18z').attr('fill',mine?'#7a4dff':'#ff3d7f').attr('stroke','#fff').attr('stroke-width',2);
-  g.select('circle').attr('cx',0).attr('cy',-18).attr('r',3.5).attr('fill','#fff');
-  g.select('text').attr('x',13).attr('y',-20).text(st==='pins'||st==='reveal'||isHost||mine?(p.nick||'?'):'');
- });
- gP.selectAll('g.pinl').sort((a,b)=>(a[0]===uid)-(b[0]===uid));
+ if(!proj)return;const k=d3.zoomTransform(svg.node()).k,mineId=myId();
+ const res=game?.status==='reveal'&&!(isHost&&setupMode)?scores():[];
+ gA.selectAll('line').data(res.filter(s=>s.near&&s.km>0),s=>s.id).join('line').each(function(s){const a=proj([s.lng,s.lat]),b=proj(s.near);d3.select(this).attr('x1',a[0]).attr('y1',a[1]).attr('x2',b[0]).attr('y2',b[1])})
+  .attr('stroke','#1b2433').attr('stroke-width',1.5/k).attr('stroke-dasharray',`${4/k} ${3/k}`);
+ const g=gP.selectAll('g.pinl').data(pinList(),d=>d.id).join(en=>{const n=en.append('g').attr('class','pinl');
+  n.append('path').attr('d','M0 0c-3-7-10-11-10-18a10 10 0 0 1 20 0c0 7-7 11-10 18z').attr('stroke','#fff').attr('stroke-width',2);
+  n.append('circle').attr('cy',-18).attr('r',3.5).attr('fill','#fff');n.append('text').attr('x',13).attr('y',-20);return n});
+ g.attr('transform',p=>{const [x,y]=proj([p.lng,p.lat]);return `translate(${x},${y}) scale(${(p.id===mineId?1.25:1)/k})`});
+ g.select('path').attr('fill',p=>p.id===mineId?'#7a4dff':'#ff3d7f');
+ g.select('text').text(p=>p.nick||'?');
+ g.sort((a,b)=>(a.id===mineId)-(b.id===mineId));
 }
 function onMapClick(ev){
- if(ev.defaultPrevented)return;
- const [x,y]=d3.pointer(ev,zl.node());const ll=proj.invert([x,y]);if(!ll||isNaN(ll[0]))return;
- if(isHost&&setupMode&&draft){
-  const f=feats.find(f=>d3.geoContains(f,ll));if(!f)return;const id=f.properties.id;
-  draft.countries=draft.countries.includes(id)?draft.countries.filter(c=>c!==id):[...draft.countries,id];
-  autoHints();paint();render();return;
+ if(ev.defaultPrevented||!proj)return;
+ const xy=d3.pointer(ev,zl.node()),ll=proj.invert(xy);if(!ll||!isFinite(ll[0])||!isFinite(ll[1]))return;
+ const back=proj(ll),off=Math.abs(ll[1])>90||Math.hypot(back[0]-xy[0],back[1]-xy[1])>1; // tapped outside the globe
+ if(isHost){
+  if(!setupMode||!draft||off)return;const f=countryAt(ll);if(!f)return;
+  if(!inRegion(f,draft.region)){toast(f.properties.n+' is outside this challenge');return}
+  togglePick(f.properties.id);return;
  }
- if(isHost)return;
- if(!game||game.status!=='guess'){toast(game?.status==='lobby'?'Hang tight, the round has not started yet':'Pins are locked');return}
- if(!nick){$('#join').hidden=false;return}
- pins[uid]={...(pins[uid]||{}),nick,round:game.round,lat:+ll[1].toFixed(4),lng:+ll[0].toFixed(4),t:Date.now()};
- savePin(pins[uid]);drawPins();render();
- const cn=countryAt(ll);toast(cn?'Pin dropped in '+cn:'Pin dropped in the sea');
+ if(!game||game.status!=='guess'){toast(!game||game.status==='lobby'?'Hang tight, the round has not started yet':'Pins are locked');return}
+ if(!me||me.round!==game.round){askNick();return}
+ if(off){toast('Tap on the map to drop your pin');return}
+ me.lat=+ll[1].toFixed(4);me.lng=+ll[0].toFixed(4);tab.set('mvo-me',me);
+ sendMe();drawPins();render();
+ const f=countryAt(ll);toast(f?'Pin dropped in '+f.properties.n:'Pin dropped in the sea');
 }
 
 // ---------- scoring ----------
-function nearestKm(lng,lat,ids){
- let best=Infinity,pt=null;
+// Distance to the closest point on a country's outline. Each edge is measured on a flat map centred on the pin.
+function nearest(lng,lat,ids){
+ let best=Infinity,pt=null;const rad=Math.PI/180,cos=Math.max(.05,Math.cos(lat*rad)),wrap=x=>((x+540)%360)-180;
  for(const id of ids){const f=byId[id];if(!f)continue;
-  if(d3.geoContains(f,[lng,lat]))return {km:0,near:[lng,lat]};
-  const g=f.geometry,polys=g.type==='Polygon'?[g.coordinates]:g.coordinates;
-  for(const poly of polys)for(const ring of poly)for(const c of ring){const d=d3.geoDistance([lng,lat],c);if(d<best){best=d;pt=c}}
+  if(d3.geoContains(f,[lng,lat]))return {km:0,near:null};
+  const g=f.geometry;
+  for(const poly of g.type==='Polygon'?[g.coordinates]:g.coordinates)for(const ring of poly)for(let i=1;i<ring.length;i++){
+   const a=ring[i-1],b=ring[i],ax=wrap(a[0]-lng)*cos,ay=a[1]-lat,dx=wrap(b[0]-a[0])*cos,dy=b[1]-a[1],L=dx*dx+dy*dy;
+   const t=L?Math.max(0,Math.min(1,-(ax*dx+ay*dy)/L)):0,c=[a[0]+wrap(b[0]-a[0])*t,a[1]+dy*t];
+   for(const q of t>0&&t<1?[a,c]:[a]){const d=d3.geoDistance([lng,lat],q);if(d<best){best=d;pt=q}}
+  }
  }
  return {km:best*6371,near:pt};
 }
-let scoreCache=null,scoreKey='';
+let scoreKey='',scoreVal=[];
 function scores(){
- const a=game?.answer;if(!a)return [];
- const key=JSON.stringify([a,game.region,pins]);if(key===scoreKey)return scoreCache;scoreKey=key;
- return scoreCache=calcScores(a);
-}
-function calcScores(a){
- const scale=(game.region||'world')==='world'?2000:800;
- return Object.entries(pins).map(([id,p])=>{
-  if(p.lat==null)return {id,nick:p.nick,km:null,pts:0};
-  const n=nearestKm(p.lng,p.lat,a.countries);
-  return {id,nick:p.nick,lat:p.lat,lng:p.lng,km:n.km,near:n.near,pts:n.km===0?1000:Math.round(1000*Math.exp(-n.km/scale))};
- }).sort((x,y)=>y.pts-x.pts||(x.km??1e9)-(y.km??1e9));
+ if(!game?.answer)return [];
+ const key=game.round+game.at;if(key===scoreKey)return scoreVal;scoreKey=key;
+ const scale=game.region==='world'?2000:800;
+ scoreVal=(game.final||[]).map(p=>{
+  if(p.lat==null)return {...p,km:null,pts:0};
+  const n=nearest(p.lng,p.lat,game.answer.countries);
+  return {...p,...n,pts:Math.round(1000*Math.exp(-n.km/scale))};
+ }).sort((x,y)=>(x.km==null)-(y.km==null)||y.pts-x.pts||x.km-y.km||(x.s??1e9)-(y.s??1e9)||x.nick.localeCompare(y.nick));
+ return scoreVal;
 }
 
-// ---------- host helpers ----------
+// ---------- game master ----------
 const uniq=a=>[...new Set(a)];
-function autoHints(){
- if(!draft||draft.hintEdited)return;
- const fs=draft.countries.map(id=>byId[id]).filter(Boolean);
- const cont=uniq(fs.map(f=>f.properties.c));
- const sub=uniq(fs.map(f=>f.properties.r));
+const saveHost=()=>local.set('mvo-host-'+code,H={...H,answer,game,entries});
+function setHints(){
+ const fs=idsIn(draft.picked,draft.region).map(id=>byId[id]),cont=uniq(fs.map(f=>f.properties.c)),sub=uniq(fs.map(f=>f.properties.r));
  draft.h1=cont.length?(cont.length>1?'More than one continent: ':'Continent: ')+cont.join(' & '):'';
  draft.h2=sub.length?'Part of it: '+(sub.length>4?sub.slice(0,4).join(', ')+' and more':sub.join(', ')):'';
+ if(draft.ownHints){draft.ownHints=false;toast('Hints updated to match the new answer',3000)}
 }
+function togglePick(id){draft.picked=draft.picked.includes(id)?draft.picked.filter(c=>c!==id):[...draft.picked,id];setHints();paint();render()}
 function newDraft(){
- const region=game?.region||'world';const lang=LANGS.find(l=>l.c.some(id=>inRegion(byId[id]||{properties:{}},region)))||LANGS[0];
- draft={region,lang:lang.n,preset:lang.n,countries:lang.c.filter(id=>byId[id]&&inRegion(byId[id],region)),guessSecs:game?.guessSecs||15,h1:'',h2:'',hintEdited:false};
- if(answer&&answer.lang){Object.assign(draft,{lang:answer.lang,preset:'',countries:answer.countries||[],h1:answer.h1||'',h2:answer.h2||'',hintEdited:true,region:answer.region||region,guessSecs:answer.guessSecs||draft.guessSecs})}
- else autoHints();
+ if(editing&&answer){draft={region:answer.region,lang:answer.lang,preset:LANGS.some(l=>l.n===answer.lang)?answer.lang:'',picked:[...(answer.picked||answer.countries)],guessSecs:answer.guessSecs,h1:answer.h1,h2:answer.h2,ownHints:false};return}
+ const region=REGIONS[game?.region]?game.region:'world',l=LANGS.find(l=>idsIn(l.c,region).length);
+ draft={region,lang:l.n,preset:l.n,picked:[...l.c],guessSecs:game?.guessSecs||15,ownHints:false};setHints();
 }
-const writeState=g=>net&&net.pub('state',g);
-const writeAnswer=a=>store.set('mvo-ans-'+room,JSON.stringify(a));
-const savePin=p=>net&&net.pub('pin/'+uid,p);
-function setState(patch){game={...(game||{}),...patch,at:Date.now()};phaseLocal=Date.now();writeState(game);render();paint()}
-
-async function openLobby(){
+function setState(patch){game={...(game||{}),...patch,at:Math.max(Date.now(),(game?.at||0)+1)};saveHost();net.state();render();paint()}
+function openLobby(){
+ const countries=idsIn(draft.picked,draft.region);
  if(!draft.lang.trim()){toast('Name the language first');return}
- if(!draft.countries.length){toast('Pick at least one country');return}
- answer={lang:draft.lang.trim().slice(0,60),countries:draft.countries,h1:draft.h1.slice(0,120),h2:draft.h2.slice(0,160),region:draft.region,guessSecs:draft.guessSecs};
- await writeAnswer(answer);
- setupMode=false;
- setState({round:'r'+Date.now().toString(36),status:'lobby',region:draft.region,guessSecs:draft.guessSecs,revealSecs:10,hints:[],answer:null,lang:null});
+ if(!countries.length){toast('Pick at least one country');return}
+ answer={at:Date.now(),lang:draft.lang.trim().slice(0,60),countries,picked:draft.picked,h1:draft.h1.slice(0,120),h2:draft.h2.slice(0,160),region:draft.region,guessSecs:draft.guessSecs};
+ const same=editing&&game?.status==='lobby';setupMode=false;editing=false;draft=null;
+ if(!same){net.clearEntries();entries={};game=game?{at:game.at}:null} // new game: every nickname starts over
+ net.vault();
+ setState({round:same?game.round:b32(nacl.randomBytes(5)),status:'lobby',region:answer.region,guessSecs:answer.guessSecs,hints:[],answer:null,final:null});
+ fitMap();
 }
-function nextHint(){const h=game.hints||[];const all=[answer?.h1,answer?.h2].filter(Boolean);if(h.length<all.length)setState({hints:[...h,all[h.length]],at2:Date.now()})}
+function snapshot(){return Object.entries(entries).map(([id,p])=>({id,nick:p.nick,lat:p.lat??null,lng:p.lng??null,s:p.s??null}))}
+function nextHint(){const h=game.hints||[],all=[answer.h1,answer.h2].filter(Boolean);if(h.length<all.length)setState({hints:[...h,all[h.length]]})}
+const lockPins=()=>setState({status:'pins',phaseAt:Date.now(),final:snapshot()});
+function reveal(){setState({status:'reveal',phaseAt:Date.now(),final:snapshot(),answer:{lang:answer.lang,countries:answer.countries},hints:[answer.h1,answer.h2].filter(Boolean)});net.clearEntries()}
 function hostTick(){
- if(!isHost||!game||setupMode)return;
+ if(!isHost||!game||setupMode||!answer)return;
  const el=(Date.now()-(game.phaseAt||game.at))/1000;
  if(game.status==='guess'){
-  const G=game.guessSecs||15,h=(game.hints||[]).length,want=Math.min(2,Math.floor(el/(G/3)));
-  if(el>=G){setState({status:'pins',phaseAt:Date.now()});return}
-  if(want>h)nextHint();
- }else if(game.status==='pins'&&el>=(game.revealSecs||10))reveal();
+  if(el>=game.guessSecs){lockPins();return}
+  if(Math.min(2,Math.floor(el/(game.guessSecs/3)))>(game.hints||[]).length)nextHint();
+ }else if(game.status==='pins'&&el>=REVEAL_SECS)reveal();
 }
-function reveal(){setState({status:'reveal',phaseAt:Date.now(),answer:{lang:answer.lang,countries:answer.countries},hints:[answer.h1,answer.h2].filter(Boolean)})}
+// The game master's page keeps the official list of pins. Returns false when an entry does not belong to this round.
+function hostEntry(id,p){
+ // Pins sent just before time ran out can arrive a moment after the lock, so allow a short grace.
+ const late=game.status==='pins'&&Date.now()-game.phaseAt<1500,old=entries[id];
+ if(p.round!==game.round||!(game.status==='lobby'||game.status==='guess'||late))return false;
+ if(p.gone){if(game.status==='lobby')delete entries[id]}
+ else if(p.lat!=null||old?.lat==null){
+  const moved=p.lat!=null&&(old?.lat!==p.lat||old?.lng!==p.lng);
+  const now=late?game.guessSecs:Math.round((Date.now()-(game.phaseAt||game.at))/100)/10;
+  entries[id]={nick:p.nick,round:p.round,lat:p.lat,lng:p.lng,s:moved?now:old?.s??null};
+ }
+ saveHost();
+ if(late)setState({final:snapshot()});
+ return true;
+}
+
+// ---------- player ----------
+let myKeys=null,myKeySeed='';
+function keysMe(){if(!me)return null;if(myKeySeed!==me.seed){myKeySeed=me.seed;myKeys=keysFrom('player:',me.seed)}return myKeys}
+const myId=()=>me?idOf(keysMe().publicKey):null;
+const joined=()=>!!(me&&game&&me.round===game.round);
+function sendMe(){if(!isHost&&joined()&&net&&(game.status==='lobby'||game.status==='guess'))net.entry(myId(),{nick:me.nick,round:me.round,lat:me.lat,lng:me.lng})}
+function askNick(){const j=$('#join');if(!j.hidden)return;$('#nick').value=joined()?me.nick:'';j.hidden=false;$('#nick').focus()}
+function onNewState(){
+ const open=game&&(game.status==='lobby'||game.status==='guess');
+ if(me&&game&&me.round!==game.round){me=null;tab.del('mvo-me')} // a new game: forget the old nickname
+ if(open&&!me)askNick();
+ if(!open)$('#join').hidden=true;
+}
+$('#joinform').onsubmit=e=>{e.preventDefault();const v=$('#nick').value.trim().slice(0,20);if(!v||!game)return;
+ if(joined())me.nick=v;else me={code,round:game.round,seed:newSecret(),nick:v,lat:null,lng:null};
+ tab.set('mvo-me',me);$('#join').hidden=true;sendMe();render();drawPins()};
 
 // ---------- rendering ----------
-function phaseInfo(){
- const st=game?.status;
- if(!st)return ['Waiting',null];
- const dur=st==='guess'?(game.guessSecs||15):st==='pins'?(game.revealSecs||10):null;
- if(dur==null)return [{lobby:'Lobby',reveal:'Results'}[st]||'Waiting',null];
- const start=isHost?(game.phaseAt||game.at):phaseLocal;
- return [st==='guess'?'Guess!':'Pins are in',Math.max(0,Math.ceil(dur-(Date.now()-start)/1000))];
-}
 function tick(){
- const [label,left]=isHost&&setupMode?['Setting up',null]:phaseInfo();
- $('#phase').textContent=label;$('#timer').textContent=left==null?'':left;
+ const st=game?.status;let label={lobby:'Lobby',guess:'Guess!',pins:'Pins are in',reveal:'Results'}[st]||'Waiting',left='';
+ if(isHost&&setupMode)label='Setting up';
+ else if(st==='guess'||st==='pins'){const dur=st==='guess'?game.guessSecs:REVEAL_SECS;left=Math.min(dur,Math.max(0,Math.ceil(dur-(Date.now()-(isHost?0:clockOff)-game.phaseAt)/1000)))}
+ $('#phase').textContent=label;$('#timer').textContent=left;
  hostTick();
+}
+// Only rewrites the blocks that changed, so buttons and text boxes are not replaced while someone is using them.
+function put(P,parts){
+ if(!P._h||P.childElementCount!==parts.length||!P.firstElementChild?.dataset.part){P.innerHTML=parts.map(()=>'<div data-part="1"></div>').join('');P._h=[]}
+ parts.forEach((h,i)=>{if(P._h[i]!==h){P._h[i]=h;P.children[i].innerHTML=h}});
 }
 function hintsHTML(){
  const h=game?.hints||[];
- return ['Continent','Part of the continent'].map((t,i)=>`<div class="hcard ${h[i]?'on':''}"><span class="medal">${i+1}</span><span>${h[i]?esc(h[i]):'<span class="muted">'+t+' hint, unlocks soon</span>'}</span></div>`).join('');
+ return '<h3>Hints</h3>'+['Continent','Part of the continent'].map((t,i)=>`<div class="hcard ${h[i]?'on':''}"><span class="medal">${i+1}</span><span>${h[i]?esc(h[i]):'<span class="muted">'+t+' hint, unlocks soon</span>'}</span></div>`).join('');
 }
-function roundPins(){return Object.entries(pins)}
 function playersHTML(){
- const ps=roundPins();
- return ps.length?`<div class="chips">${ps.map(([id,p])=>`<span class="chip p">${esc(p.nick||'?')}${p.lat!=null&&(isHost||game?.status!=='guess')?' 📍':''}</span>`).join('')}</div>`:'<p class="muted">Nobody yet. Share the link!</p>';
+ const ps=locked()?game.final||[]:roster();
+ return `<h3>Players (${ps.length})</h3>`+(ps.length?`<div class="chips">${ps.map(p=>`<span class="chip p">${esc(p.nick||'?')}${p.lat!=null&&(isHost||locked())?' 📍':''}</span>`).join('')}</div>`:'<p class="muted">Nobody yet. Share the player link!</p>');
 }
+const kmText=r=>r.km==null?'no pin':r.km===0?'spot on':Math.max(1,Math.round(r.km)).toLocaleString()+' km';
 function boardHTML(){
- const s=scores();if(!s.length)return '<p class="muted">No pins this round.</p>';
- return `<table class="lb">${s.map((r,i)=>`<tr class="${r.id===uid?'me':''}"><td><span class="medal">${i+1}</span></td><td>${esc(r.nick||'?')}</td><td class="n muted">${r.km==null?'no pin':r.km===0?'spot on':Math.round(r.km).toLocaleString()+' km'}</td><td class="n"><b>${r.pts}</b></td></tr>`).join('')}</table>`;
+ const s=scores(),mine=myId();if(!s.length)return '<h3>Leaderboard</h3><p class="muted">Nobody joined this round.</p>';
+ return `<h3>Leaderboard</h3><table class="lb">${s.map((r,i)=>`<tr class="${r.id===mine?'me ':''}${r.km==null?'':'r'+(i+1)}"><td><span class="medal">${r.km==null?'–':i+1}</span></td><td>${esc(r.nick||'?')}</td><td class="n muted">${kmText(r)}${r.km!=null&&r.s!=null?`<br><small>${r.s.toFixed(1)}s</small>`:''}</td><td class="n"><b>${r.pts}</b></td></tr>`).join('')}</table><p class="note">Same points? The closer pin ranks higher, then the faster one.</p>`;
 }
+const linkOf=kind=>location.href.split('#')[0]+`#${kind}-${code}.${broker}`;
+function linkHTML(){return `<h3>Player link</h3><div class="card" style="word-break:break-all"><b id="plink">${esc(linkOf('play'))}</b><div class="row"><button class="btn alt" data-act="copyplay" type="button">Copy player link</button></div></div>`}
+function hostLinkHTML(){return `<h3>Your private host link</h3><p class="muted" style="margin:0;font-size:14px">This browser already knows you're the game master. Use this link only to host from another device. Anyone who has it can run your game, so never share it.</p><div class="row"><button class="btn ghost" data-act="copyhost" type="button">Copy my private host link</button></div>`}
+async function copy(text,ok){try{await navigator.clipboard.writeText(text);toast(ok)}catch(e){toast('Copy did not work in this browser')}}
+// Background updates never redraw the setup form, so typing is not interrupted.
+function refresh(){if(!(isHost&&setupMode))render()}
 function render(){
- const P=$('#panel');$('#mapwrap').classList.toggle('host-setup',isHost&&setupMode);
- const hb=$('#hintbar'),h=game?.hints||[];
- hb.innerHTML=(!isHost||!setupMode)&&game&&['guess','pins','reveal'].includes(game.status)?h.map((t,i)=>`<div class="hint"><small>Hint ${i+1}</small>${esc(t)}</div>`).join(''):'';
- if(!ready){return}
- if(!room){P.innerHTML=`<h2>Ready for hump day? 🐪</h2><p>Hear a language on the team call, then race to pin where in the world it's spoken.</p><div class="card"><b>Got a link from your game master?</b><br>Open that link to join their game.</div><h3>Running the game?</h3><p class="muted">You'll get a private game master page and a link to share with players.</p><div class="row"><button class="btn full" id="create">Host a new game</button></div>`;$('#create').onclick=createGame;return}
- if(!online&&!gotState){P.innerHTML='<h2>Connecting…</h2><p class="muted">Joining the game room. This takes a few seconds.</p>';return}
+ const P=$('#panel'),st=game?.status,setting=isHost&&setupMode;if(setting)P._h=[];
+ $('#mapwrap').classList.toggle('host-setup',setting);
+ const hints=!setting&&['guess','pins','reveal'].includes(st)?(game.hints||[]).map((t,i)=>`<div class="hint"><small>Hint ${i+1}</small>${esc(t)}</div>`).join(''):'';
+ if($('#hintbar')._h!==hints){$('#hintbar')._h=hints;$('#hintbar').innerHTML=hints}
+ if(!ready)return;
+ if(!code){put(P,[(badLink?`<div class="card"><b>${esc(badLink)}</b></div><br>`:'')+`<h2>Ready for hump day? 🐪</h2><p>Hear a language on the team call, then race to pin where in the world it's spoken.</p><div class="card"><b>Got a link from your game master?</b><br>Open that link to join their game.</div><h3>Running the game?</h3><p class="muted">You'll get a game master page and a separate link to share with players.</p><div class="row"><button class="btn full" data-act="create" id="create">Host a new game</button></div>`]);return}
+ if(!online&&!gotState&&!setting){put(P,[slow?'<h2>Can’t reach the game server</h2><p>Your network may be blocking it, which can happen on office Wi-Fi or a VPN. Try phone data or another network. This page keeps trying.</p>':'<h2>Connecting…</h2><p class="muted">Joining the game room. This takes a few seconds.</p>']);return}
  if(isHost)return renderHost(P);
- const st=game?.status,me=pins[uid];
- const hello=nick?`<p class="muted">Playing as <b>${esc(nick)}</b> · <a href="#" id="rename">change</a></p>`:'';
- if(!game||!st){P.innerHTML=`<h2>Hang tight!</h2>${hello}<p>The game master is setting up the next round. Keep this page open.</p>`}
- else if(st==='lobby'){P.innerHTML=`<h2>You're in! 🐪</h2>${hello}<p>Listen on the team call. When the round starts, tap the map where you think the language is spoken.</p><h3>Players (${roundPins().length})</h3>${playersHTML()}`}
- else if(st==='guess'){P.innerHTML=`<h2>Where is it spoken?</h2>${hello}<p>${me&&me.lat!=null?'Pin dropped. Tap again to move it before time runs out.':'Tap the map to drop your pin. Pinch or use + to zoom.'}</p><h3>Hints</h3>${hintsHTML()}`}
- else if(st==='pins'){P.innerHTML=`<h2>Pins are in!</h2>${hello}<p>Here is where everyone guessed. The answer is coming up…</p><h3>Hints</h3>${hintsHTML()}<h3>Players</h3>${playersHTML()}`}
- else if(st==='reveal'){const s=scores(),mine=s.find(r=>r.id===uid),rank=s.indexOf(mine)+1;
-  P.innerHTML=`<p class="muted">The language was</p><div class="big">${esc(game.answer?.lang||game.lang||'')}</div><p class="muted">Spoken in the orange countries.</p>${mine?`<div class="card"><b>You: ${mine.pts} points</b>${mine.km!=null?` · ${mine.km===0?'right on target!':Math.round(mine.km).toLocaleString()+' km away'}`:''}${rank?` · #${rank} of ${s.length}`:''}</div>`:''}<h3>Leaderboard</h3>${boardHTML()}`}
- const rn=$('#rename');if(rn)rn.onclick=e=>{e.preventDefault();$('#nick').value=nick;$('#join').hidden=false};
+ const hello=joined()?`<p class="muted">Playing as <b>${esc(me.nick)}</b>${st==='lobby'||st==='guess'?' · <a href="#" data-act="rename">change</a>':''}</p>`:'';
+ if(!st)put(P,['<h2>Hang tight!</h2><p>The game master is setting up the game. Keep this page open.</p>']);
+ else if(st==='lobby')put(P,[`<h2>You're in! 🐪</h2>${hello}<p>Listen on the team call. When the round starts, tap the map where you think the language is spoken.</p>`,playersHTML()]);
+ else if(st==='guess')put(P,[`<h2>Where is it spoken?</h2>${hello}<p>${me?.lat!=null?'Pin dropped. Tap again to move it before time runs out.':'Tap the map to drop your pin. Pinch or use + to zoom.'}</p>`,hintsHTML()]);
+ else if(st==='pins')put(P,[`<h2>Pins are in!</h2>${hello}<p>Here is where everyone guessed. The answer is coming up…</p>`,hintsHTML(),playersHTML()]);
+ else{const s=scores(),i=s.findIndex(r=>r.id===myId()),m=s[i];
+  put(P,[`<p class="muted">The language was</p><div class="big">${esc(game.answer?.lang)}</div><p class="muted">Spoken in the orange countries.</p>${m?`<div class="card"><b>You: ${m.pts} points</b> · ${m.km==null?'no pin this time':(m.km===0?'right on target!':kmText(m)+' away')+` · #${i+1} of ${s.length}`}</div>`:''}`,boardHTML()])}
 }
 function renderHost(P){
  if(setupMode){
-  if(!draft)newDraft();const d=draft;
-  const opts=LANGS.filter(l=>l.c.some(id=>byId[id]&&inRegion(byId[id],d.region)));
-  P.innerHTML=`<h2>Set up the round</h2><p class="muted">Only you see this. Players just see the map.</p>
+  if(!draft)newDraft();const d=draft,shown=idsIn(d.picked,d.region),opts=LANGS.filter(l=>idsIn(l.c,d.region).length||l.n===d.preset);
+  put(P,[`<h2>${editing?'Change the answer':'Set up the round'}</h2><p class="muted">Only you see this. ${editing?'Players stay in the lobby.':'Players just see the map.'}</p>
   <label class="l">Challenge</label><div class="seg" id="reg">${Object.entries(REGIONS).map(([k,v])=>`<button type="button" data-r="${k}" aria-pressed="${k===d.region}">${v.label}</button>`).join('')}</div>
   <label class="l" for="preset">Language</label><select id="preset"><option value="">Custom language…</option>${opts.map(l=>`<option ${l.n===d.preset?'selected':''}>${esc(l.n)}</option>`).join('')}</select>
-  <input type="text" id="lang" value="${esc(d.lang)}" placeholder="Language name" style="margin-top:8px" maxlength="60">
-  <label class="l">Correct countries (${d.countries.length})</label><p class="muted" style="margin:0 0 8px;font-size:14px">Tap countries on the map, or search, to add or remove.</p>
-  <div class="chips">${d.countries.map(id=>`<span class="chip">${esc(byId[id]?.properties.n||id)}<button type="button" data-x="${id}" aria-label="Remove">×</button></span>`).join('')}</div>
-  <input type="text" id="find" list="clist" placeholder="Add a country…" style="margin-top:8px"><datalist id="clist">${feats.map(f=>`<option value="${esc(f.properties.n)}">`).join('')}</datalist>
+  <input type="text" id="lang" value="${esc(d.lang)}" placeholder="Language name" aria-label="Language name" style="margin-top:8px" maxlength="60">
+  <label class="l">Correct countries (${shown.length})</label><p class="muted" style="margin:0 0 8px;font-size:14px">${shown.length||!d.picked.length?'Tap countries on the map, or search, to add or remove.':`No listed country for this language is in ${esc(REGIONS[d.region].label)}. Pick another challenge or language, or tap a country.`}</p>
+  <div class="chips" id="picked">${shown.map(id=>`<span class="chip">${esc(byId[id].properties.n)}<button type="button" data-x="${id}" aria-label="Remove ${esc(byId[id].properties.n)}">×</button></span>`).join('')}</div>
+  <input type="text" id="find" list="clist" placeholder="Add a country…" aria-label="Add a country" style="margin-top:8px"><datalist id="clist">${feats.filter(f=>inRegion(f,d.region)).map(f=>`<option value="${esc(f.properties.n)}">`).join('')}</datalist>
   <label class="l" for="h1">Hint 1 (continent)</label><input type="text" id="h1" value="${esc(d.h1)}" maxlength="120">
   <label class="l" for="h2">Hint 2 (part of the continent)</label><input type="text" id="h2" value="${esc(d.h2)}" maxlength="160">
   <label class="l">Guess time before pins show</label><div class="seg" id="gs">${[15,20,30,45,60].map(s=>`<button type="button" data-s="${s}" aria-pressed="${s===d.guessSecs}">${s}s</button>`).join('')}</div>
-  <p class="note">Hints unlock a third and two thirds of the way in. Answer shows 10s after the pins, or when you click Reveal.</p>
-  <div class="row"><button class="btn full" id="open">Save answer and open the lobby</button></div>${linkHTML()}`;
-  wireCopy();
-  P.querySelectorAll('#reg button').forEach(b=>b.onclick=()=>{d.region=b.dataset.r;d.countries=d.countries.filter(id=>inRegion(byId[id],d.region));autoHints();fitMap();render()});
-  $('#preset').onchange=e=>{const l=LANGS.find(l=>l.n===e.target.value);d.preset=e.target.value;if(l){d.lang=l.n;d.countries=l.c.filter(id=>byId[id]&&inRegion(byId[id],d.region));d.hintEdited=false;autoHints()}else{d.lang='';d.countries=[]}paint();render()};
-  $('#lang').oninput=e=>{d.lang=e.target.value;d.preset=''};
-  P.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{d.countries=d.countries.filter(c=>c!==b.dataset.x);autoHints();paint();render()});
-  $('#find').onchange=e=>{const f=feats.find(f=>f.properties.n.toLowerCase()===e.target.value.trim().toLowerCase());if(f&&!d.countries.includes(f.properties.id)){d.countries=[...d.countries,f.properties.id];autoHints();paint();render();$('#find').focus()}};
-  $('#h1').oninput=e=>{d.h1=e.target.value;d.hintEdited=true};$('#h2').oninput=e=>{d.h2=e.target.value;d.hintEdited=true};
+  <p class="note">Hints unlock a third and two thirds of the way in. Answer shows ${REVEAL_SECS}s after the pins, or when you click Reveal.</p>
+  <div class="row"><button class="btn full" id="open" type="button">${editing?'Save changes':'Save answer and open the lobby'}</button></div>`]);
+  P.querySelectorAll('#reg button').forEach(b=>b.onclick=()=>{d.region=b.dataset.r;setHints();fitMap();render()});
+  $('#preset').onchange=e=>{const l=LANGS.find(l=>l.n===e.target.value);d.preset=l?l.n:'';d.lang=l?l.n:'';d.picked=l?[...l.c]:[];setHints();paint();render()};
+  $('#lang').oninput=e=>{d.lang=e.target.value};
+  P.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>togglePick(b.dataset.x));
+  $('#find').onchange=e=>{const v=e.target.value.trim().toLowerCase(),f=feats.find(f=>f.properties.n.toLowerCase()===v&&inRegion(f,d.region));if(f&&!d.picked.includes(f.properties.id)){togglePick(f.properties.id);$('#find').focus()}};
+  $('#h1').oninput=e=>{d.h1=e.target.value;d.ownHints=true};$('#h2').oninput=e=>{d.h2=e.target.value;d.ownHints=true};
   P.querySelectorAll('#gs button').forEach(b=>b.onclick=()=>{d.guessSecs=+b.dataset.s;render()});
   $('#open').onclick=openLobby;return;
  }
- const st=game.status,n=roundPins().length,pinned=roundPins().filter(([,p])=>p.lat!=null).length;
- const ans=`<div class="card"><b>Answer:</b> ${esc(answer?.lang||'')} <span class="muted">(${(answer?.countries||[]).length} countries, orange on your map)</span></div>`;
- let body='';
- if(st==='lobby')body=`<h2>Lobby is open</h2><p>Paste this link in the team chat. Players enter a nickname and wait here.</p>${linkHTML()}${ans}<h3>Players (${n})</h3>${playersHTML()}<div class="row"><button class="btn full" id="start">Start round</button></div><div class="row"><button class="btn ghost" id="edit">Change answer</button></div>`;
- else if(st==='guess')body=`<h2>Round on! Speak now 🎙️</h2><p>${pinned} of ${n} players have pinned.</p>${ans}<h3>Hints</h3>${hintsHTML()}<div class="row"><button class="btn alt" id="hint" ${(game.hints||[]).length>=2?'disabled':''}>Give next hint now</button><button class="btn ghost" id="show">Show pins now</button></div>`;
- else if(st==='pins')body=`<h2>Pins are showing</h2><p>Answer reveals automatically, or now:</p><div class="row"><button class="btn full" id="rev">Reveal answer</button></div>${ans}<h3>Players</h3>${playersHTML()}`;
- else if(st==='reveal')body=`<p class="muted">Revealed</p><div class="big">${esc(game.answer?.lang||'')}</div><h3>Leaderboard</h3>${boardHTML()}<div class="row"><button class="btn full" id="again">Set up a new game</button></div>`;
- else body=`<h2>Ready</h2>${linkHTML()}<div class="row"><button class="btn full" id="again">Set up a game</button></div>`;
- P.innerHTML=body;
- const on=(s,f)=>{const b=P.querySelector(s);if(b)b.onclick=f};
- on('#start',()=>setState({status:'guess',phaseAt:Date.now(),hints:[]}));
- on('#edit',()=>{setupMode=true;newDraft();fitMap();render()});
- on('#hint',nextHint);on('#show',()=>setState({status:'pins',phaseAt:Date.now()}));
- wireCopy();on('#rev',reveal);on('#again',()=>{setupMode=true;answer=null;draft=null;newDraft();fitMap();render()});
+ const st=game.status,all=roster();
+ const ans=`<div class="card"><b>Answer:</b> ${esc(answer.lang)} <span class="muted">(${answer.countries.length} ${answer.countries.length===1?'country':'countries'}, orange on your map)</span></div>`;
+ if(st==='lobby')put(P,[`<h2>Lobby is open</h2><p>Paste the player link in the team chat. Players enter a nickname and wait here.</p>${linkHTML()}${ans}`,playersHTML(),`<div class="row"><button class="btn full" data-act="start" id="start">Start round</button></div><div class="row"><button class="btn ghost" data-act="edit" id="edit">Change answer</button></div>${hostLinkHTML()}`]);
+ else if(st==='guess')put(P,[`<h2>Round on! Speak now 🎙️</h2>`,`<p>${all.filter(p=>p.lat!=null).length} of ${all.length} players have pinned.</p>`,ans+hintsHTML(),`<div class="row"><button class="btn alt" data-act="hint" id="hint" ${(game.hints||[]).length>=2?'disabled':''}>Give next hint now</button><button class="btn ghost" data-act="show" id="show">Show pins now</button></div>`]);
+ else if(st==='pins')put(P,[`<h2>Pins are showing</h2><p>Answer reveals automatically, or now:</p><div class="row"><button class="btn full" data-act="reveal" id="rev">Reveal answer</button></div>${ans}`,playersHTML()]);
+ else put(P,[`<p class="muted">Revealed</p><div class="big">${esc(game.answer?.lang)}</div>`,boardHTML(),`<div class="row"><button class="btn full" data-act="again" id="again">Set up a new game</button></div><p class="note">A new game keeps the same player link, clears every nickname, and asks players for a new one.</p>`]);
 }
+const ACT={
+ create:createGame,rename:askNick,
+ copyplay:()=>copy(linkOf('play'),'Player link copied!'),
+ copyhost:()=>copy(linkOf('host')+'.'+H.secret,'Private host link copied. Keep it to yourself.'),
+ start:()=>setState({status:'guess',phaseAt:Date.now(),hints:[]}),
+ edit:()=>{setupMode=editing=true;draft=null;newDraft();fitMap();render()},
+ hint:nextHint,show:lockPins,reveal,
+ again:()=>{setupMode=true;editing=false;draft=null;newDraft();fitMap();render()},
+ joinhere:()=>{location.hash=`play-${code}.${broker}`}
+};
+$('#panel').addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b&&!b.disabled){e.preventDefault();ACT[b.dataset.act]()}});
 
-// ---------- data ----------
-function onState(s){
- const g=s.exists?s.data():null;
- const key=g?g.round+'|'+g.status:'';
- if(key!==phaseKey){phaseKey=key;phaseLocal=Date.now()}
- if(isHost&&game&&g&&(g.at||0)<(game.at||0))return; // ignore stale echoes
- if(isHost&&!gotState){setupMode=!(g&&answer&&['lobby','guess','pins'].includes(g.status))}
- gotState=true;
- const regionChanged=(g?.region||'world')!==(game?.region||'world');
- game=g;
- if(isHost&&setupMode&&!draft)newDraft();
- if(!isHost&&g&&nick&&uid&&myRound!==g.round){myRound=g.round;const mine=pins[uid];if(!mine||mine.round!==g.round){pins[uid]={nick,round:g.round,lat:null,lng:null,t:Date.now()};savePin(pins[uid])}}
- if(regionChanged)fitMap();
- render();paint();
-}
-let allPins={};
-function filterPins(){
- const r=game?.round;pins={};for(const [id,p] of Object.entries(allPins))if(p&&p.round===r)pins[id]=p;
- render();drawPins();
-}
-const num=v=>typeof v==='number'&&isFinite(v)?v:null;
-function cleanPin(d){return {nick:String(d.nick||'?').slice(0,20),round:String(d.round||''),lat:num(d.lat),lng:num(d.lng),t:num(d.t)}}
+// ---------- network ----------
+// Everything goes through a free public message server, encrypted with a key taken from the link.
 const BROKERS=['wss://broker.hivemq.com:8884/mqtt','wss://broker.emqx.io:8084/mqtt'];
-if(store.get('mvo-test-broker'))BROKERS[0]=store.get('mvo-test-broker');
-function connect(bi,onFirst){
- const base='mvohump/v1/'+room+'/';
- const c=mqtt.connect(BROKERS[bi],{clientId:'mvo_'+uid+'_'+Math.random().toString(36).slice(2,7),clean:true,reconnectPeriod:2500,connectTimeout:8000,keepalive:30});
- let first=true;
- c.on('connect',()=>{online=true;c.subscribe(base+'#',{qos:1});if(first){first=false;onFirst&&onFirst(true)}
-  if(isHost&&game)writeState(game);if(!isHost&&pins[uid])savePin(pins[uid]);
-  render();if(!gotState)setTimeout(()=>{if(!gotState){gotState=true;render()}},2500)});
+if(local.get('mvo-test-broker'))BROKERS[0]=local.get('mvo-test-broker');
+const DAY=86400;
+function connect(onFirst){
+ const base='mvohump/v2/'+b32(hash('topic:'+code),16)+'/',key=hash('key:'+code).slice(0,32);
+ const hostKeys=H&&keysFrom('host:',H.secret),vaultKey=H&&hash('vault:'+H.secret).slice(0,32);
+ const c=mqtt.connect(BROKERS[broker],{protocolVersion:5,clientId:'mvo_'+b32(nacl.randomBytes(8)),clean:true,reconnectPeriod:2500,connectTimeout:8000,keepalive:30});
+ const seen=new Set(),sent=new Set(),early={};let fixing=0,first=true,serverHasState=false;
+ // Messages expire by themselves, so nothing stays on the server once a game is forgotten.
+ const send=(slot,str,secs)=>c.publish(base+slot,str,{qos:1,retain:true,properties:str?{messageExpiryInterval:secs}:{}});
+ const n={client:c,
+  state(){sent.add(game.at);send('state',seal(sign('state',game,hostKeys),key),7*DAY)},
+  vault(){send('vault',seal(answer,vaultKey),7*DAY)},   // lets the private host link find the answer on another device
+  entry(id,p){send('pin/'+id,seal(sign('pin/'+id,p,keysMe()),key),DAY/2)},
+  clearEntries(){for(const id of seen)send('pin/'+id,'');seen.clear()}};
+ const restore=()=>{if(!fixing)fixing=setTimeout(()=>{fixing=0;n.state()},300)};
+ function hostState(g){
+  if(g&&g.at>(game?.at||0)){game=g;gotState=true;for(const id in early){hostEntry(id,early[id]);delete early[id]}hostResume()} // changed from another device
+  else if(game&&answer&&!(g&&(g.at===game.at||sent.has(g.at))))restore(); // someone wrote over the game: put it back
+ }
+ function playerState(g,retained){
+  if(!g||game&&g.at<game.at)return;               // not signed by the game master, or old
+  const isNew=!game||g.at>game.at;
+  if(!retained){clockOff=Date.now()-g.at;tab.set('mvo-clock',clockOff)}
+  game=g;gotState=true;
+  if(isNew){onNewState();fitMap()}
+  if(retained)sendMe();                            // after a refresh or reconnect, say again who we are and where our pin is
+ }
+ const num=(v,m)=>typeof v==='number'&&Math.abs(v)<=m?v:null;
+ function onEntry(id,str){
+  if(!str){seen.delete(id);if(!isHost)delete entries[id];return}
+  seen.add(id);
+  const env=unseal(str,key),d=env&&verify('pin/'+id,env,id);if(!d||typeof d!=='object')return;
+  const p={nick:String(d.nick||'?').slice(0,20),round:String(d.round),lat:num(d.lat,90),lng:num(d.lng,180),gone:!!d.gone};
+  if(p.lat==null||p.lng==null)p.lat=p.lng=null;
+  if(isHost){if(!game)early[id]=p;else if(!hostEntry(id,p)){send('pin/'+id,'');seen.delete(id)}}
+  else if(p.gone)delete entries[id];
+  else entries[id]=p;
+ }
+ c.on('error',()=>{});
+ c.on('connect',()=>{online=true;slow=false;serverHasState=false;c.subscribe(base+'#',{qos:1});
+  if(first){first=false;onFirst&&onFirst()}
+  refresh();
+  setTimeout(()=>{if(isHost&&game&&answer&&!serverHasState){n.vault();n.state()}if(!gotState){gotState=true;refresh()}},2500)});
  c.on('close',()=>{if(online){online=false;toast('Connection lost, reconnecting…',3000)}});
- c.on('message',(t,m)=>{const k=t.slice(base.length);let d=null;try{d=m.length?JSON.parse(m.toString()):null}catch(e){return}
-  if(k==='state'){onState({exists:!!d&&typeof d==='object',data:()=>d});filterPins()}
-  else if(k.startsWith('pin/')){const id=k.slice(4);if(d&&typeof d==='object')allPins[id]=cleanPin(d);else delete allPins[id];filterPins()}});
- return {client:c,pub:(k,d)=>c.publish(base+k,JSON.stringify(d),{qos:1,retain:true})};
+ c.on('message',(t,m,pkt)=>{const slot=t.slice(base.length),str=m.toString();
+  if(slot==='state'){const env=str?unseal(str,key):null,g=env&&verify('state',env,code);serverHasState=true;isHost?hostState(g):playerState(g,pkt.retain)}
+  else if(slot==='vault'){const v=isHost&&unseal(str,vaultKey);if(v&&v.at>(answer?.at||0)){answer=v;hostResume()}}
+  else if(slot.startsWith('pin/'))onEntry(slot.slice(4),str);
+  refresh();drawPins()});
+ setTimeout(()=>{if(!online){slow=true;refresh()}},12000);
+ return n;
 }
-const baseUrl=()=>location.href.split('#')[0];
-const playLink=()=>baseUrl()+'#play-'+room+'.'+broker;
-const hostLink=()=>baseUrl()+'#host-'+room+'.'+broker;
-function linkHTML(){return `<h3>Player link</h3><div class="card" style="word-break:break-all"><b id="plink">${esc(playLink())}</b><div class="row"><button class="btn alt" id="copyp" type="button">Copy player link</button></div></div><p class="note">Your game master link (bookmark it, don't share it): <span style="word-break:break-all">${esc(hostLink())}</span></p>`}
-function wireCopy(){const b=$('#copyp');if(b)b.onclick=async()=>{try{await navigator.clipboard.writeText(playLink());toast('Player link copied!')}catch(e){toast('Copy did not work. Select the link and copy it.')}}}
+// Opening the private host link on another device: move to the running game once both the game and the answer arrive.
+function hostResume(){if(game&&answer&&setupMode&&!editing){setupMode=false;draft=null}saveHost();fitMap()}
+window.addEventListener('pagehide',()=>{if(!isHost&&net&&joined()&&game.status==='lobby')net.entry(myId(),{round:me.round,gone:true})});
+window.addEventListener('pageshow',e=>{if(e.persisted)sendMe()});
 function createGame(){
- const id=Array.from(crypto.getRandomValues(new Uint8Array(6)),x=>'abcdefghjkmnpqrstuvwxyz23456789'[x%31]).join('');
- const tryB=bi=>{room=id;broker=bi;isHost=true;uid='host';$('#panel').innerHTML='<h2>Creating your game…</h2><p class="muted">Opening a room on the game server.</p>';
-  const n=connect(bi,()=>{clearTimeout(to)});net=n;
-  const to=setTimeout(()=>{if(!online){n.client.end(true);if(bi+1<BROKERS.length)tryB(bi+1);else{$('#panel').innerHTML='<h2>Could not reach the game server</h2><p class="muted">Check your internet connection and reload to try again.</p>'}}},7000);
-  history.replaceState(null,'','#host-'+id+'.'+bi);gotState=true;setupMode=true;newDraft();fitMap();render()};
+ const secret=newSecret();code=codeOf(secret);isHost=true;setupMode=true;H={secret};
+ const P=$('#panel');put(P,['<h2>Creating your game…</h2><p class="muted">Opening a room on the game server.</p>']);
+ const tryB=bi=>{broker=bi;let done=false;
+  net=connect(()=>{done=true;clearTimeout(to);gotState=true;history.replaceState(null,'',`#host-${code}.${bi}`);saveHost();newDraft();fitMap();render()});
+  const to=setTimeout(()=>{if(done)return;net.client.end(true);if(bi+1<BROKERS.length)tryB(bi+1);else{code=null;isHost=false;badLink='Could not reach the game server. Your network may be blocking it. Try another network, then click Host a new game again.';render()}},7000)};
  tryB(0);
 }
-function parseHash(){const m=/^#(host|play)-([a-z0-9]{4,16})\.(\d)$/.exec(location.hash);return m?{host:m[1]==='host',room:m[2],b:Math.min(+m[3],BROKERS.length-1)}:null}
 async function boot(){
  svg=d3.select('#map');zl=svg.append('g');gC=zl.append('g');gL=zl.append('g');gA=zl.append('g');gP=zl.append('g');
- zoom=d3.zoom().scaleExtent([1,40]).on('zoom',e=>{zl.attr('transform',e.transform);drawPins();updLabels()});
+ zoom=d3.zoom().scaleExtent([1,40]).on('zoom',e=>{zl.attr('transform',e.transform);if(proj){drawPins();updLabels()}});
  svg.call(zoom).on('dblclick.zoom',null).on('click',onMapClick);
  const tip=$('#tip');
  svg.on('pointermove',ev=>{const d=ev.target&&ev.target.__data__;if(ev.pointerType!=='mouse'||!d||!d.properties||ev.target.parentNode!==gC.node()){tip.hidden=true;return}
@@ -448,23 +536,31 @@ async function boot(){
  $('#zout').onclick=()=>svg.transition().duration(250).call(zoom.scaleBy,1/1.8);
  $('#zres').onclick=()=>svg.transition().duration(250).call(zoom.transform,d3.zoomIdentity);
  try{const r=await fetch('world.json');world=await r.json()}catch(e){$('#panel').innerHTML='<h2>Map failed to load</h2><p class="muted">Reload the page to try again.</p>';return}
- feats=topojson.feature(world,world.objects.countries).features;feats.forEach(f=>byId[f.properties.id]=f);
+ feats=topojson.feature(world,world.objects.countries).features.filter(f=>f.geometry); // Vatican City is too small to have a shape
+ feats.forEach(f=>byId[f.properties.id]=f);
+ const L=/^#(host|play)-([0-9a-z]{16})\.(\d)(?:\.([0-9a-z]{26}))?$/.exec(location.hash);
+ if(L){
+  broker=Math.min(+L[3],BROKERS.length-1);
+  if(L[1]==='host'){
+   const saved=local.get('mvo-host-'+L[2]),secret=L[4]||saved?.secret;
+   if(secret&&codeOf(secret)===L[2]){
+    code=L[2];isHost=true;H={...(saved||{}),secret};answer=H.answer||null;game=H.game||null;entries=H.entries||{};gotState=!!saved;
+    history.replaceState(null,'',`#host-${code}.${broker}`); // keep the secret out of the address bar
+    setupMode=!(game&&answer);saveHost();
+   }
+  }else{code=L[2];me=tab.get('mvo-me');if(me&&me.code!==code)me=null;clockOff=tab.get('mvo-clock')||0}
+ }
+ ready=true;
+ if(L&&!code){ // host page opened by someone who is not the game master
+  put($('#panel'),[`<h2>This is the game master's page</h2><p>Only the game master can open it. To play, join as a player.</p><div class="row"><a class="btn full" style="text-decoration:none" href="#play-${L[2]}.${broker}">Join as a player</a></div>`]);
+  ready=false;
+ }else if(!L&&location.hash.length>1)badLink='This link is from an older version of the game or is incomplete. Ask your game master for a new link.';
  fitMap();
  const ro=new ResizeObserver(()=>fitMap());ro.observe($('#mapwrap'));
- ready=true;
- const h=parseHash();
- if(!h){render();return}
- room=h.room;broker=h.b;isHost=h.host;
- if(isHost){uid='host';try{answer=JSON.parse(store.get('mvo-ans-'+room)||'null')}catch(e){}}
- else{uid=store.get('mvo-pid');if(!uid){uid=Math.random().toString(36).slice(2,12);store.set('mvo-pid',uid)}if(!nick)$('#join').hidden=false}
- net=connect(broker);
- render();
+ if(code)net=connect();
+ render();setInterval(tick,250);tick();
 }
 window.addEventListener('hashchange',()=>location.reload());
-$('#joinform').onsubmit=e=>{e.preventDefault();const v=$('#nick').value.trim().slice(0,20);if(!v)return;nick=v;store.set('mvo-nick',v);$('#join').hidden=true;
- if(game&&uid){const cur=pins[uid]||{};pins[uid]={...cur,nick,round:game.round,lat:cur.round===game.round?cur.lat??null:null,lng:cur.round===game.round?cur.lng??null:null,t:Date.now()};myRound=game.round;savePin(pins[uid])}
- render();drawPins()};
-setInterval(tick,250);
 boot();
 }
 </script>
