@@ -468,7 +468,13 @@ function connect(onFirst){
  const c=mqtt.connect(BROKERS[broker],{protocolVersion:5,clientId:'mvo_'+b32(nacl.randomBytes(8)),clean:true,reconnectPeriod:2500,connectTimeout:8000,keepalive:30});
  const seen=new Set(),sent=new Set(),early={};let fixing=0,first=true,serverHasState=false;
  // Messages expire by themselves, so nothing stays on the server once a game is forgotten.
- const send=(slot,str,secs)=>c.publish(base+slot,str,{qos:1,retain:true,properties:str?{messageExpiryInterval:secs}:{}});
+ // The public server cuts off anyone with more than 10 unconfirmed messages, so send a few at a time, the game itself first.
+ const waiting=new Map();let flying=0;
+ const send=(slot,str,secs)=>{waiting.set(slot,[str,secs]);pump()};
+ const pump=()=>{while(flying<5&&waiting.size){
+  const slot=waiting.has('state')?'state':waiting.keys().next().value,[str,secs]=waiting.get(slot);waiting.delete(slot);flying++;
+  c.publish(base+slot,str,{qos:1,retain:true,properties:str?{messageExpiryInterval:secs}:{}},()=>{flying--;pump()});
+ }};
  const n={client:c,
   state(){sent.add(game.at);send('state',seal(sign('state',game,hostKeys),key),7*DAY)},
   vault(){send('vault',seal(answer,vaultKey),7*DAY)},   // lets the private host link find the answer on another device
